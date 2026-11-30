@@ -35,14 +35,16 @@
 
 | 구분                     | 내용                                           |
 | ---------------------- | -------------------------------------------- |
-| Physics Simulator      | MuJoCo                                       |
-| Environment            | Gymnasium MuJoCo Reacher                     |
+| Physics Simulator      | MuJoCo 4.0.1                                 |
+| Environment            | Gymnasium 1.4.0 MuJoCo Reacher-v5            |
 | Reinforcement Learning | PPO                                          |
-| Algorithm Library      | Stable-Baselines3 (예정)                       |
-| Programming Language   | Python                                       |
-| Main Variables         | Mass, Joint Damping                          |
+| Algorithm Library      | Stable-Baselines3 2.9.2 (PyTorch 2.15.0)     |
+| Programming Language   | Python 3.12                                  |
+| Main Variables         | Mass(유효 관성), Joint Damping                 |
 | Task                   | Robotic Arm Reaching                         |
-| Evaluation             | Success Rate, Average Return, Final Distance |
+| Evaluation             | Success Rate, Episode Reward, Minimum Distance (보조: Final Distance) |
+
+학습은 두 대의 macOS 컴퓨터(Apple Silicon, CPU)에서 위 버전으로 수행하였다. 학습률과 클리핑 계수가 상수이고 학습이 결정적이므로 같은 seed의 300k 모델은 500k 학습의 해당 시점 정책과 같다. 단, Mass DR의 300k 모델(`300k_v2`)은 다른 컴퓨터에서 별도로 학습되어 500k 학습과 독립된 실행이다.
 
 ### 로봇 제어 과제
 
@@ -50,7 +52,7 @@
 
 - **State:** 관절 위치, 관절 속도, 목표 위치 등 환경에서 제공하는 관측값
 - **Action:** 두 관절에 적용하는 연속형 토크 제어
-- **Reward:** 목표와의 거리 및 환경의 기본 보상 구조 활용
+- **Reward:** Reacher-v5 기본 보상 $r_t = -\lVert p_{tip} - p_{target} \rVert_2 - \lVert a_t \rVert_2^2$ (거리 비용과 제어 비용의 가중치 모두 1)
 - **Policy:** PPO 기반 제어 정책
 
 ## 4. 실험 설계
@@ -92,22 +94,44 @@
 
 | 평가 지표                   | 설명                                 |
 | ----------------------- | ---------------------------------- |
-| Success Rate            | 전체 에피소드 중 목표 도달에 성공한 비율            |
-| Average Return          | 에피소드별 평균 누적 보상                     |
-| Final Distance          | 에피소드 종료 시점의 목표와 End-effector 사이 거리 |
-| Performance Degradation | 기본 환경 대비 테스트 환경에서의 성능 저하율          |
+| Success Rate            | 에피소드 동안 최소 거리가 0.05 m 이하에 한 번이라도 도달한 에피소드의 비율 (도달 후 유지 여부는 반영하지 않음) |
+| Episode Reward          | 에피소드별 누적 보상                        |
+| Minimum Distance        | 에피소드 동안 End-effector와 목표 사이 평면 거리의 최솟값 |
+| Final Distance (보조)    | 에피소드 종료 시점의 End-effector와 목표 사이 거리   |
+| Performance Degradation | 기본 환경(T1) 대비 테스트 환경에서의 성능 저하율       |
 
-성능 저하율은 다음과 같이 계산한다.
+성능 저하율은 seed별로 계산한 뒤 세 seed(42, 43, 44)에 대해 평균한다.
 
-[
-Degradation(%) =
-\frac{SR\_{nominal}-SR\_{test}}{SR\_{nominal}}
-\times 100
-]
+$$
+D_i = \frac{1}{K}\sum_{k=1}^{K}\frac{S^{(k)}_{T1}-S^{(k)}_{T_i}}{S^{(k)}_{T1}}\times 100
+$$
 
-단, 기본 환경의 성공률이 매우 낮은 경우 비율만으로 해석하지 않고 성공률 차이(%p)도 함께 확인한다.
+보상 저하율 $(R_{T1}-R_{T_i})/|R_{T1}|$과 최소 거리 증가율 $(d_{T_i}-d_{T1})/d_{T1}$도 같은 방식으로 계산하며, 세 지표 모두 양수가 성능 저하를 뜻한다. 기준 성공률이 낮은 seed에서는 작은 절대 변화도 큰 상대 저하율로 나타나므로 성공률 차이(%p)도 함께 확인한다. 표의 ± 값은 세 seed 간 표본표준편차이다.
 
-각 실험은 동일한 학습 설정과 평가 조건을 유지하며, 여러 Random Seed를 사용하여 결과의 평균과 표준편차를 비교한다.
+### 4.4 실행 및 결과 재현
+
+모든 명령은 저장소 루트에서 실행한다. 학습량은 `configs/ppo_config.py`의 `TOTAL_TIMESTEPS`(300k 또는 500k)로 정한다.
+
+```bash
+# 1) 학습 (seed 42, 43, 44 각각 실행)
+python -m training.train_ppo --seed 42                            # A: Fixed -> models/fixed/{steps}/
+python -m training.train_rand --experiment mass_dr --seed 42      # B -> models/mass_dr/{steps}_v2/
+python -m training.train_rand --experiment damping_dr --seed 42 --tag ""   # C -> models/damping_dr/{steps}/
+python -m training.train_rand --experiment combined_dr --seed 42  # D -> models/combined_dr/{steps}_v2/
+
+# 2) T1~T5 평가 (A·C는 {steps}/, B·D는 {steps}_v2/ 모델을 사용)
+python -m evaluation.evaluate_all --episodes 100 --steps 500k     # -> results/evaluation_t1_t5_500k_v2/
+
+# 3) 표·그림
+python -m evaluation.make_tables_t1_t5 --steps 500k_v2
+python -m evaluation.plot_t1_t5 --steps 500k_v2
+python -m evaluation.plot_training --steps 500k                    # -> results/figures/training_curves_500k_v2/
+
+# 4) 통계 검정과 짝지은 비교 (논문 IV-C의 z/Welch/McNemar 값과 짝지은 비교 표)
+python -m evaluation.stats_tests                                   # -> results/stats/
+```
+
+논문의 수치는 `results/evaluation_t1_t5_{300k,500k}_v2/`, `results/figures/training_curves_{300k,500k}_v2/`, `results/stats/`의 결과를 사용한다. `evaluation/evaluate_ppo_reach.py`와 `results/evaluation_ppo_reach_*`, 접미사 없는 `results/evaluation_t1_t5_{300k,500k}/`는 v1(armature 미포함) 모델 또는 다른 평가 seed를 사용한 이전 결과이므로 논문 수치와 다르다.
 
 ## 5. 기대 효과
 
