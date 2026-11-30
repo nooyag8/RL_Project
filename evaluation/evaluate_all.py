@@ -2,24 +2,38 @@
 12개 PPO 모델(fixed, mass_dr, damping_dr, combined_dr x seed 42, 43, 44)을
 T1~T5 물리 테스트 환경에서 평가하고 결과를 CSV로 저장하는 스크립트.
 
+- 물리 변화는 envs/domain_randomization.set_physics_params를 사용해 학습과 같은 방식으로 적용합니다.
+  (mass_scale = 링크 질량·링크 관성·관절 armature 배율, damping_scale = 관절 감쇠 배율)
+- 모든 모델(A~D)·모든 테스트(T1~T5)가 같은 에피소드 시드(--eval-seed부터 episodes개)를 사용하므로
+  같은 목표 위치 집합에 대한 짝지은 비교(paired comparison)가 됩니다.
+- --dr-tag v2(기본값)이면 mass_dr/combined_dr는 models/{exp}/{steps}_v2/ 에서,
+  fixed/damping_dr은 models/{exp}/{steps}/ 에서 불러오고 결과는 results/evaluation_t1_t5_{steps}_v2/ 에 저장합니다.
+
 실행 예:
     python -m evaluation.evaluate_all --episodes 100 --steps 500k
     python -m evaluation.evaluate_all --episodes 100 --steps 300k
-    python -m evaluation.evaluate_all --episodes 10 --steps 500k --env-id Reacher-v4
+    python -m evaluation.evaluate_all --episodes 100 --steps 500k --dr-tag ""   # 기존(v1) 모델 재평가
 """
 
 import argparse
-import importlib
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import gymnasium as gym
 import numpy as np
 import pandas as pd
 from stable_baselines3 import PPO
 
+from envs.domain_randomization import set_physics_params
+
 EXPERIMENTS: List[str] = ["fixed", "mass_dr", "damping_dr", "combined_dr"]
 SEEDS: List[int] = [42, 43, 44]
+
+# Mass(관성) DR을 사용하는 실험: DR 버전 태그가 붙은 폴더에서 모델을 불러옵니다.
+MASS_DR_EXPERIMENTS = {"mass_dr", "combined_dr"}
+
+# 모든 모델·테스트 환경이 공유하는 평가 에피소드 시드 시작값 (목표 위치 집합 고정)
+EVAL_BASE_SEED: int = 100_000
 
 # T1: Nominal, T2: Mass shift, T3: Damping shift,
 # T4: Combined in-distribution shift, T5: Out-of-distribution stress test
@@ -64,66 +78,6 @@ def find_model_path(models_root: Path, experiment: str, seed: int, steps: str) -
     return None
 
 
-def resolve_dr_setter() -> Optional[Callable[[Any, float, float], None]]:
-    """envs/domain_randomization.py에 정의된 물리 파라미터 설정 함수를 탐색합니다."""
-    try:
-        dr_mod = importlib.import_module("envs.domain_randomization")
-    except ModuleNotFoundError:
-        return None
-
-    fn_candidates = [
-        "set_physics_params",
-        "apply_physics_params",
-        "set_domain_randomization",
-        "apply_domain_randomization",
-        "set_env_params",
-    ]
-    for fn_name in fn_candidates:
-        fn = getattr(dr_mod, fn_name, None)
-        if callable(fn):
-            return fn
-    return None
-
-
-def apply_fixed_physics(
-    env: gym.Env,
-    mass_scale: float,
-    damping_scale: float,
-    base_masses: np.ndarray,
-    base_inertias: np.ndarray,
-    base_dampings: np.ndarray,
-    custom_setter: Optional[Callable[[Any, float, float], None]] = None,
-) -> None:
-    """테스트 환경의 고정 mass/damping 배율을 MuJoCo 시뮬레이션에 반영합니다."""
-    if custom_setter is not None:
-        try:
-            custom_setter(env, mass_scale, damping_scale)
-            return
-        except TypeError:
-            pass
-
-    unwrapped = env.unwrapped
-    model = getattr(unwrapped, "model", None)
-    if model is None:
-        return
-
-    # Reacher 링크 body 질량 및 관성(inertia) 일관 스케일링
-    model.body_mass[:] = base_masses * mass_scale
-    model.body_inertia[:] = base_inertias * mass_scale
-
-    # 관절 감쇠(dof_damping) 스케일링
-    model.dof_damping[:] = base_dampings * damping_scale
-
-    try:
-        import mujoco  # type: ignore
-
-        data = getattr(unwrapped, "data", None)
-        if data is not None:
-            mujoco.mj_forward(model, data)
-    except Exception:
-        pass
-
-
 def compute_target_distance(env: gym.Env, obs: np.ndarray) -> float:
     """관측값 또는 MuJoCo body 좌표에서 끝단(fingertip)과 목표(target) 간 거리를 계산합니다."""
     unwrapped = env.unwrapped
@@ -158,29 +112,19 @@ def evaluate_single_condition(
     num_episodes: int,
     success_threshold: float,
     base_seed: int,
-    custom_setter: Optional[Callable[[Any, float, float], None]] = None,
 ) -> List[Dict[str, Any]]:
-    """단일 (모델, 테스트 환경) 조건에서 num_episodes 롤아웃을 수행합니다."""
+    """
+    단일 (모델, 테스트 환경) 조건에서 num_episodes 롤아웃을 수행합니다.
+    물리 파라미터는 조건마다 고정이므로 롤아웃 전에 한 번 적용하고, 에피소드 ep는 seed=base_seed+ep로 reset합니다.
+    """
     env = gym.make(env_id)
-    unwrapped = env.unwrapped
-    base_masses = np.array(unwrapped.model.body_mass, copy=True)
-    base_inertias = np.array(unwrapped.model.body_inertia, copy=True)
-    base_dampings = np.array(unwrapped.model.dof_damping, copy=True)
-
     episode_rows: List[Dict[str, Any]] = []
 
     try:
+        set_physics_params(env, mass_scale=mass_scale, damping_scale=damping_scale)
+
         for ep in range(num_episodes):
             obs, _ = env.reset(seed=base_seed + ep)
-            apply_fixed_physics(
-                env=env,
-                mass_scale=mass_scale,
-                damping_scale=damping_scale,
-                base_masses=base_masses,
-                base_inertias=base_inertias,
-                base_dampings=base_dampings,
-                custom_setter=custom_setter,
-            )
 
             total_reward = 0.0
             distances: List[float] = []
@@ -234,29 +178,35 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, default=0.05, help="Success distance threshold (m)")
     parser.add_argument("--steps", type=str, default="300k",
                         help="평가할 모델의 학습 스텝 폴더명 (예: 300k, 500k)")
+    parser.add_argument("--dr-tag", type=str, default="v2",
+                        help="mass_dr/combined_dr 모델 폴더 접미사 (예: v2 -> 500k_v2). 빈 문자열이면 기존 폴더 사용")
+    parser.add_argument("--eval-seed", type=int, default=EVAL_BASE_SEED,
+                        help="모든 모델·테스트 환경이 공유하는 평가 에피소드 시드 시작값")
     args = parser.parse_args()
 
     models_root = Path(args.models_dir)
     results_root = Path(args.results_dir)
-    out_dir = results_root / f"evaluation_t1_t5_{args.steps}"
+    run_name = f"{args.steps}_{args.dr_tag}" if args.dr_tag else args.steps
+    out_dir = results_root / f"evaluation_t1_t5_{run_name}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    custom_setter = resolve_dr_setter()
+    print(f"[INFO] eval episode seeds: {args.eval_seed} ~ {args.eval_seed + args.episodes - 1} (shared by all models/tests)")
     all_episode_records: List[Dict[str, Any]] = []
     per_seed_records: List[Dict[str, Any]] = []
 
     for exp in EXPERIMENTS:
         for seed in SEEDS:
-            model_path = find_model_path(models_root, exp, seed, args.steps)
+            model_steps = run_name if exp in MASS_DR_EXPERIMENTS else args.steps
+            model_path = find_model_path(models_root, exp, seed, model_steps)
             if model_path is None:
-                print(f"[WARN] Model not found for experiment='{exp}', seed={seed}, steps={args.steps} -> skipped")
+                print(f"[WARN] Model not found for experiment='{exp}', seed={seed}, steps={model_steps} -> skipped")
                 continue
 
             print(f"[INFO] Loading model: {model_path}")
             model = PPO.load(str(model_path), device="auto")
 
             seed_env_summaries: List[Dict[str, Any]] = []
-            for idx, t_cfg in enumerate(TEST_ENVS):
+            for t_cfg in TEST_ENVS:
                 ep_rows = evaluate_single_condition(
                     model=model,
                     env_id=args.env_id,
@@ -264,14 +214,13 @@ def main() -> None:
                     damping_scale=float(t_cfg["damping_scale"]),
                     num_episodes=args.episodes,
                     success_threshold=args.threshold,
-                    base_seed=seed * 1000 + idx * 100,
-                    custom_setter=custom_setter,
+                    base_seed=args.eval_seed,
                 )
 
                 for r in ep_rows:
                     all_episode_records.append(
                         {
-                            "train_steps": args.steps,
+                            "train_steps": run_name,
                             "experiment": exp,
                             "seed": seed,
                             "test_id": t_cfg["test_id"],
@@ -289,7 +238,7 @@ def main() -> None:
 
                 seed_env_summaries.append(
                     {
-                        "train_steps": args.steps,
+                        "train_steps": run_name,
                         "experiment": exp,
                         "seed": seed,
                         "test_id": t_cfg["test_id"],
