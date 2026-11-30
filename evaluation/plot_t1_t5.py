@@ -1,13 +1,3 @@
-"""
-T1~T5 평가 결과 CSV(t1_t5_summary.csv, t1_t5_per_seed.csv)를 읽어
-깔끔한 논문 스타일의 그래프(성공률, 성능 저하율, 평균 목표 거리)를 생성하는 스크립트.
-
-실행 예:
-    python -m evaluation.plot_t1_t5 --steps 500k
-    python -m evaluation.plot_t1_t5 --steps 300k
-    python -m evaluation.plot_t1_t5 --steps 500k --dist-col mean_final_distance
-"""
-
 import argparse
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -23,7 +13,6 @@ EXP_LABELS: Dict[str, str] = {
     "damping_dr": "Damping DR (C)",
     "combined_dr": "Combined DR (D)",
 }
-# 차분한 논문용 컬러 팔레트 (색각 보정 고려)
 EXP_COLORS: Dict[str, str] = {
     "fixed": "#6C8EBF",
     "mass_dr": "#D9822B",
@@ -123,7 +112,7 @@ def plot_grouped_metric(
     out_path: Path,
     ref_line: Optional[float] = None,
     ref_label: Optional[str] = None,
-    show_t1_note: bool = False,
+    allow_negative: bool = False,
 ) -> None:
     apply_paper_style()
     fig, ax = plt.subplots(figsize=(8.8, 4.8), dpi=300)
@@ -171,8 +160,7 @@ def plot_grouped_metric(
 
     y_max = max(all_tops)
     y_min_candidates = [0.0]
-    if show_t1_note:
-        # 음수 저하율(성능 소폭 상승) 및 범례/주석 공간 확보
+    if allow_negative:
         sub_min = df[mean_col].min() - df[std_col].fillna(0).max()
         if pd.notna(sub_min) and sub_min < 0:
             y_min_candidates.append(float(sub_min) * 1.25)
@@ -197,16 +185,6 @@ def plot_grouped_metric(
         ncol=2,
         loc="upper right",
     )
-
-    if show_t1_note:
-        ax.text(
-            0.0,
-            -0.23,
-            "Note: Degradation is measured relative to T1 (nominal); negative values indicate slight improvement over T1.",
-            transform=ax.transAxes,
-            fontsize=8,
-            color="#555555",
-        )
 
     fig.tight_layout()
     fig.savefig(out_path, dpi=300, bbox_inches="tight")
@@ -253,12 +231,13 @@ def main() -> None:
     plots_dir.mkdir(parents=True, exist_ok=True)
 
     df = load_aggregated_df(summary_csv, per_seed_csv, args.dist_col)
+    steps_label = args.steps
 
     plot_grouped_metric(
         df=df,
         mean_col="success_rate_mean",
         std_col="success_rate_std",
-        title=f"Target Reaching Success Rate Across T1–T5 ({args.steps})",
+        title=f"Target Reaching Success Rate Across T1–T5 ({steps_label})",
         ylabel="Success Rate (%)",
         out_path=plots_dir / "fig1_t1_t5_success_rate.png",
     )
@@ -267,10 +246,10 @@ def main() -> None:
         df=df,
         mean_col="degradation_pct_mean",
         std_col="degradation_pct_std",
-        title=f"Performance Degradation Relative to T1 ({args.steps})",
+        title=f"Performance Degradation Relative to T1 ({steps_label})",
         ylabel="Degradation Rate (%)",
         out_path=plots_dir / "fig2_t1_t5_degradation.png",
-        show_t1_note=True,
+        allow_negative=True,
     )
 
     dist_label = (
@@ -282,7 +261,7 @@ def main() -> None:
         df=df,
         mean_col="dist_mean",
         std_col="dist_std",
-        title=f"{dist_label} Across T1–T5 ({args.steps})",
+        title=f"{dist_label} Across T1–T5 ({steps_label})",
         ylabel="Distance (m)",
         out_path=plots_dir / f"fig3_t1_t5_{args.dist_col}.png",
         ref_line=args.threshold,

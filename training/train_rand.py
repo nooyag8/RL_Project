@@ -1,11 +1,3 @@
-# ============================================================
-# PPO with Domain Randomization
-# Experiments: B (Mass DR), C (Damping DR), D (Combined DR)
-# Mass DR은 링크 질량·링크 관성·관절 armature를 같은 배율로 스케일링합니다
-# (envs/domain_randomization.py 참고). 기본적으로 {steps}_v2 폴더에 저장됩니다.
-# Environment: Gymnasium Reacher-v5
-# ============================================================
-
 import os
 import argparse
 
@@ -29,26 +21,15 @@ from configs.ppo_config import (
     SEED,
     MODEL_DIR,
     RESULT_DIR,
-    DR_VERSION_TAG,
 )
 
 from envs.domain_randomization import DomainRandomizationWrapper
-
-# ============================================================
-# 2. Experiment Configuration
-# ============================================================
 
 EXPERIMENTS = {
     "mass_dr": {"randomize_mass": True, "randomize_damping": False},
     "damping_dr": {"randomize_mass": False, "randomize_damping": True},
     "combined_dr": {"randomize_mass": True, "randomize_damping": True},
 }
-
-
-# ============================================================
-# 3. Main Training Function
-# ============================================================
-
 
 def main():
 
@@ -60,14 +41,6 @@ def main():
 
     parser.add_argument("--seed", type=int, default=SEED)
 
-    parser.add_argument(
-        "--tag",
-        type=str,
-        default=DR_VERSION_TAG,
-        help="저장 폴더 접미사 (예: v2 -> models/mass_dr/500k_v2/seed_42). "
-        "빈 문자열이면 접미사 없이 저장합니다(기존 모델 덮어쓰기 주의).",
-    )
-
     args = parser.parse_args()
 
     experiment_name = args.experiment
@@ -75,13 +48,8 @@ def main():
 
     seed = args.seed
 
-    # ----------------------------------------
-    # Directory Setup
-    # ----------------------------------------
 
     timestep_name = f"{TOTAL_TIMESTEPS // 1000}k"
-    if args.tag:
-        timestep_name = f"{timestep_name}_{args.tag}"
     seed_name = f"seed_{seed}"
 
     model_dir = os.path.join(MODEL_DIR, experiment_name, timestep_name, seed_name)
@@ -106,9 +74,6 @@ def main():
 
         os.makedirs(directory, exist_ok=True)
 
-    # ----------------------------------------
-    # Environment Setup
-    # ----------------------------------------
 
     base_env = gym.make(ENV_NAME)
 
@@ -120,12 +85,8 @@ def main():
 
     env = Monitor(env)
 
-    # Fixed evaluation environment
     eval_env = Monitor(gym.make(ENV_NAME))
 
-    # ----------------------------------------
-    # Evaluation Callback
-    # ----------------------------------------
 
     eval_callback = EvalCallback(
         eval_env,
@@ -136,9 +97,6 @@ def main():
         deterministic=True,
     )
 
-    # ----------------------------------------
-    # Checkpoint Callback
-    # ----------------------------------------
 
     checkpoint_callback = CheckpointCallback(
         save_freq=10000,
@@ -146,9 +104,6 @@ def main():
         name_prefix=f"ppo_reacher_{experiment_name}",
     )
 
-    # ----------------------------------------
-    # PPO Model
-    # ----------------------------------------
 
     model = PPO(
         policy="MlpPolicy",
@@ -166,9 +121,6 @@ def main():
         tensorboard_log=tensorboard_dir,
     )
 
-    # ----------------------------------------
-    # Training
-    # ----------------------------------------
 
     print("\n========================================")
     print(" PPO Domain Randomization Training")
@@ -187,9 +139,6 @@ def main():
         progress_bar=True,
     )
 
-    # ----------------------------------------
-    # Save Final Model
-    # ----------------------------------------
 
     final_model_path = os.path.join(model_dir, f"ppo_reacher_{experiment_name}_{seed}")
 
@@ -201,9 +150,6 @@ def main():
     print(f"Model saved: {final_model_path}.zip")
     print(f"Results: {result_dir}")
 
-    # ----------------------------------------
-    # Close Environments
-    # ----------------------------------------
 
     env.close()
     eval_env.close()

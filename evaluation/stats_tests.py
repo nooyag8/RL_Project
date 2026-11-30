@@ -1,21 +1,3 @@
-"""
-논문 IV-C(Seed-Level Analysis)의 통계 검정과 짝지은 비교 표(Table VII)를 재현하는 스크립트.
-
-입력: evaluate_all.py가 만든 results/evaluation_t1_t5_{steps}_v2/ 의
-      t1_t5_per_seed.csv, t1_t5_episodes.csv
-출력: results/stats/ 아래 CSV 2개
-  - model_comparison.csv : 두 모델(기본 Fixed vs Mass DR)의 T1/T5 성공률 비교
-                           (에피소드 통합 두 비율 z-검정, seed 단위 Welch t-검정, seed별 승패)
-  - paired_comparison.csv: 모델별 T1 대비 T3/T5 짝지은 비교
-                           (잃은:얻은 에피소드 수, seed별 내역, 세 seed 통합 정확 McNemar 검정)
-
-외부 통계 패키지(scipy) 없이 동작하도록 분포 함수를 직접 구현했습니다.
-
-실행 예:
-    python -m evaluation.stats_tests
-    python -m evaluation.stats_tests --steps 300k_v2 500k_v2 --model-a fixed --model-b mass_dr
-"""
-
 import argparse
 import math
 from pathlib import Path
@@ -28,17 +10,11 @@ EXPERIMENTS: List[str] = ["fixed", "mass_dr", "damping_dr", "combined_dr"]
 SEEDS: List[int] = [42, 43, 44]
 
 
-# ------------------------------------------------------------
-# 분포 함수
-# ------------------------------------------------------------
-
 def normal_two_sided_p(z: float) -> float:
-    """표준정규분포의 양측 p-value."""
     return math.erfc(abs(z) / math.sqrt(2.0))
 
 
 def _betacf(a: float, b: float, x: float, max_iter: int = 200, eps: float = 1e-12) -> float:
-    """정규화 불완전 베타 함수의 연분수 전개 (Numerical Recipes)."""
     qab, qap, qam = a + b, a + 1.0, a - 1.0
     c, d = 1.0, 1.0 - qab * x / qap
     d = 1.0 / (d if abs(d) > 1e-300 else 1e-300)
@@ -62,7 +38,6 @@ def _betacf(a: float, b: float, x: float, max_iter: int = 200, eps: float = 1e-1
 
 
 def regularized_beta(a: float, b: float, x: float) -> float:
-    """정규화 불완전 베타 함수 I_x(a, b)."""
     if x <= 0.0:
         return 0.0
     if x >= 1.0:
@@ -74,12 +49,10 @@ def regularized_beta(a: float, b: float, x: float) -> float:
 
 
 def t_two_sided_p(t: float, df: float) -> float:
-    """자유도 df인 t분포의 양측 p-value."""
     return regularized_beta(df / 2.0, 0.5, df / (df + t * t))
 
 
 def binom_two_sided_p(k: int, n: int) -> float:
-    """p=0.5 이항분포의 양측 정확 p-value (정확 McNemar 검정)."""
     if n == 0:
         return 1.0
     k = min(k, n - k)
@@ -87,12 +60,7 @@ def binom_two_sided_p(k: int, n: int) -> float:
     return min(1.0, 2.0 * tail)
 
 
-# ------------------------------------------------------------
-# 검정
-# ------------------------------------------------------------
-
 def two_proportion_z(succ_a: int, n_a: int, succ_b: int, n_b: int) -> Tuple[float, float]:
-    """에피소드를 통합한 두 비율 z-검정 (합동 분산). (z, p)를 반환합니다. z>0이면 b가 높음."""
     p_pool = (succ_a + succ_b) / (n_a + n_b)
     se = math.sqrt(p_pool * (1.0 - p_pool) * (1.0 / n_a + 1.0 / n_b))
     if se == 0.0:
@@ -102,7 +70,6 @@ def two_proportion_z(succ_a: int, n_a: int, succ_b: int, n_b: int) -> Tuple[floa
 
 
 def welch_t(a: np.ndarray, b: np.ndarray) -> Tuple[float, float, float]:
-    """seed 단위 Welch t-검정. (t, df, p)를 반환합니다. t>0이면 b가 높음."""
     va, vb = a.var(ddof=1) / len(a), b.var(ddof=1) / len(b)
     se = math.sqrt(va + vb)
     if se == 0.0:
@@ -162,7 +129,7 @@ def paired_comparison(episodes: pd.DataFrame, steps: str, tests: List[str]) -> L
 def main() -> None:
     parser = argparse.ArgumentParser(description="Statistical tests for the T1-T5 evaluation results.")
     parser.add_argument("--results-dir", type=str, default="results")
-    parser.add_argument("--steps", type=str, nargs="+", default=["300k_v2", "500k_v2"],
+    parser.add_argument("--steps", type=str, nargs="+", default=["300k", "500k"],
                         help="evaluation_t1_t5_{steps} 폴더 이름의 접미사")
     parser.add_argument("--model-a", type=str, default="fixed")
     parser.add_argument("--model-b", type=str, default="mass_dr")

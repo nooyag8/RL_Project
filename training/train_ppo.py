@@ -22,7 +22,6 @@ from configs.ppo_config import (
     RESULT_DIR,
 )
 
-
 def main():
 
     parser = argparse.ArgumentParser()
@@ -31,7 +30,6 @@ def main():
 
     seed = args.seed
 
-    # 1. 저장 경로 설정
     experiment_name = "fixed"
     timestep_name = f"{TOTAL_TIMESTEPS // 1000}k"
     seed_name = f"seed_{seed}"
@@ -53,11 +51,9 @@ def main():
     ]:
         os.makedirs(directory, exist_ok=True)
 
-    # 2. 환경 생성
     env = Monitor(gym.make(ENV_NAME))
     eval_env = Monitor(gym.make(ENV_NAME))
 
-    # 3. 평가 Callback
     eval_callback = EvalCallback(
         eval_env,
         best_model_save_path=best_model_dir,
@@ -67,12 +63,10 @@ def main():
         deterministic=True,
     )
 
-    # 4. Checkpoint Callback
     checkpoint_callback = CheckpointCallback(
         save_freq=10000, save_path=checkpoint_dir, name_prefix="ppo_reacher_fixed"
     )
 
-    # 5. PPO 모델 생성
     model = PPO(
         policy="MlpPolicy",
         env=env,
@@ -89,7 +83,6 @@ def main():
         tensorboard_log=tensorboard_dir,
     )
 
-    # 6. 학습
     print("\n===== PPO Fixed Training Started =====")
     print(f"Experiment: {experiment_name}")
     print(f"Seed: {seed}")
@@ -101,7 +94,6 @@ def main():
         progress_bar=True,
     )
 
-    # 7. 최종 모델 저장
     final_model_path = os.path.join(model_dir, f"ppo_reacher_fixed_{seed}")
 
     model.save(final_model_path)
@@ -111,7 +103,6 @@ def main():
     print(f"Evaluation results: {eval_dir}")
     print(f"Checkpoints: {checkpoint_dir}")
 
-    # 8. 환경 종료
     env.close()
     eval_env.close()
 

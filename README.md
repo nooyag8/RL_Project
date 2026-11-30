@@ -44,7 +44,7 @@
 | Task                   | Robotic Arm Reaching                         |
 | Evaluation             | Success Rate, Episode Reward, Minimum Distance (보조: Final Distance) |
 
-학습은 두 대의 macOS 컴퓨터(Apple Silicon, CPU)에서 위 버전으로 수행하였다. 학습률과 클리핑 계수가 상수이고 학습이 결정적이므로 같은 seed의 300k 모델은 500k 학습의 해당 시점 정책과 같다. 단, Mass DR의 300k 모델(`300k_v2`)은 다른 컴퓨터에서 별도로 학습되어 500k 학습과 독립된 실행이다.
+학습은 두 대의 macOS 컴퓨터(Apple Silicon, CPU)에서 위 버전으로 수행하였다. 학습률과 클리핑 계수가 상수이고 학습이 결정적이므로 같은 seed의 300k 모델은 500k 학습의 해당 시점 정책과 같다. 단, Mass DR의 300k 모델(`models/mass_dr/300k/`)은 다른 컴퓨터에서 별도로 학습되어 500k 학습과 독립된 실행이다.
 
 ### 로봇 제어 과제
 
@@ -72,7 +72,9 @@
 
 ※ Domain Randomization 적용 시 각 에피소드 시작 시 파라미터를 샘플링하고, 에피소드가 진행되는 동안에는 해당 값을 유지한다.
 
-※ **질량(Mass) 배율의 정의 (v2)**: Reacher-v5의 관절에는 armature=1(모터 회전자 관성)이 있어, 링크 질량(0.036 kg)·링크 관성만 바꾸면 관절 관성이 ×1.3에서도 0.04%밖에 변하지 않아 동역학에 사실상 영향이 없다(v1 B·D 모델은 각각 A·C와 사실상 같은 조건에서 학습됨). 따라서 v2부터 질량 배율은 **링크 질량·링크 관성·관절 armature를 같은 배율로 함께 스케일링**하는 "팔 전체의 유효 관성 배율"로 정의한다. B·D는 v2 정의로 재학습하며 `models/{실험}/{스텝}_v2/`에 저장된다.
+※ **질량(Mass) 배율의 정의**: Reacher-v5의 관절에는 armature=1(모터 회전자 관성)이 있어, 링크 질량(0.036 kg)·링크 관성만 바꾸면 관절 관성이 ×1.3에서도 0.04%밖에 변하지 않아 동역학에 사실상 영향이 없다. 따라서 질량 배율은 **링크 질량·링크 관성·관절 armature를 같은 배율로 함께 스케일링**하는 "팔 전체의 유효 관성 배율"로 정의한다. 모든 모델은 `models/{실험}/{스텝}/seed_{seed}/`에 저장된다.
+
+※ 초기 버전(v1)은 링크 질량·관성만 바꾸어 B·D가 각각 A·C와 사실상 같은 조건에서 학습되었다. 이 모델과 결과는 참고용으로 `models/{mass_dr,combined_dr}/{스텝}_v1/`, `results/{mass_dr,combined_dr}/{스텝}_v1/`, `results/evaluation_t1_t5_{스텝}_v1/`, `results/figures/training_curves_{스텝}_v1/`에 보관하며 논문에는 사용하지 않는다.
 
 ### 4.2 테스트 환경 구성
 
@@ -115,23 +117,23 @@ $$
 ```bash
 # 1) 학습 (seed 42, 43, 44 각각 실행)
 python -m training.train_ppo --seed 42                            # A: Fixed -> models/fixed/{steps}/
-python -m training.train_rand --experiment mass_dr --seed 42      # B -> models/mass_dr/{steps}_v2/
-python -m training.train_rand --experiment damping_dr --seed 42 --tag ""   # C -> models/damping_dr/{steps}/
-python -m training.train_rand --experiment combined_dr --seed 42  # D -> models/combined_dr/{steps}_v2/
+python -m training.train_rand --experiment mass_dr --seed 42      # B -> models/mass_dr/{steps}/
+python -m training.train_rand --experiment damping_dr --seed 42   # C -> models/damping_dr/{steps}/
+python -m training.train_rand --experiment combined_dr --seed 42  # D -> models/combined_dr/{steps}/
 
-# 2) T1~T5 평가 (A·C는 {steps}/, B·D는 {steps}_v2/ 모델을 사용)
-python -m evaluation.evaluate_all --episodes 100 --steps 500k     # -> results/evaluation_t1_t5_500k_v2/
+# 2) T1~T5 평가
+python -m evaluation.evaluate_all --episodes 100 --steps 500k     # -> results/evaluation_t1_t5_500k/
 
 # 3) 표·그림
-python -m evaluation.make_tables_t1_t5 --steps 500k_v2
-python -m evaluation.plot_t1_t5 --steps 500k_v2
-python -m evaluation.plot_training --steps 500k                    # -> results/figures/training_curves_500k_v2/
+python -m evaluation.make_tables_t1_t5 --steps 500k
+python -m evaluation.plot_t1_t5 --steps 500k
+python -m evaluation.plot_training --steps 500k                    # -> results/figures/training_curves_500k/
 
 # 4) 통계 검정과 짝지은 비교 (논문 IV-C의 z/Welch/McNemar 값과 짝지은 비교 표)
 python -m evaluation.stats_tests                                   # -> results/stats/
 ```
 
-논문의 수치는 `results/evaluation_t1_t5_{300k,500k}_v2/`, `results/figures/training_curves_{300k,500k}_v2/`, `results/stats/`의 결과를 사용한다. `evaluation/evaluate_ppo_reach.py`와 `results/evaluation_ppo_reach_*`, 접미사 없는 `results/evaluation_t1_t5_{300k,500k}/`는 v1(armature 미포함) 모델 또는 다른 평가 seed를 사용한 이전 결과이므로 논문 수치와 다르다.
+논문의 수치는 `results/evaluation_t1_t5_{300k,500k}/`, `results/figures/training_curves_{300k,500k}/`, `results/stats/`의 결과를 사용한다. `_v1` 폴더와 `evaluation/evaluate_ppo_reach.py`의 결과(`results/evaluation_ppo_reach_*`)는 이전 모델 또는 다른 평가 seed를 사용한 결과이므로 논문 수치와 다르다.
 
 ## 5. 기대 효과
 

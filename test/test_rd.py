@@ -37,7 +37,6 @@ for name, (mass_dr, damping_dr) in EXPERIMENTS.items():
             print("Armature Scale:", armature_scale)
             print("Damping Scale:", damping_scale)
 
-            # 질량·관성·armature는 항상 같은 배율이어야 함
             assert np.allclose(inertia_scale, mass_scale[:, None])
             assert np.allclose(armature_scale, mass_scale)
 

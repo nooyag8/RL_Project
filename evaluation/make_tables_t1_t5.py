@@ -1,19 +1,3 @@
-"""
-T1~T5 평가 결과 CSV(t1_t5_per_seed.csv)를 읽어 보고서용 표(시드 평균 ± 표준편차)를 만드는 스크립트.
-
-t1_t5_per_seed.csv의 degradation_pct는 성공률 기준이므로, 여기서 시드별 T1 대비
-Reward 저하율과 Min Distance 저하율을 새로 계산합니다. (양수 = 악화, 음수 = 개선)
-
-출력 (results/evaluation_t1_t5_{steps}/tables/):
-    table_reward.csv, table_min_distance.csv, table_success_rate.csv,
-    table_reward_degradation.csv, table_mindist_degradation.csv, table_success_degradation.csv,
-    seed_wins_success_rate.csv, t1_t5_per_seed_with_degradation.csv
-
-실행 예:
-    python -m evaluation.make_tables_t1_t5 --steps 500k
-    python -m evaluation.make_tables_t1_t5 --steps 300k
-"""
-
 import argparse
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -24,7 +8,6 @@ EXP_ORDER: List[str] = ["fixed", "mass_dr", "damping_dr", "combined_dr"]
 EXP_LABELS: Dict[str, str] = dict(zip(EXP_ORDER, "ABCD"))
 TEST_ORDER: List[str] = ["T1", "T2", "T3", "T4", "T5"]
 
-# 시드별 우열 비교 쌍 (앞 그룹 vs 뒤 그룹)
 WIN_PAIRS: List[Tuple[str, str]] = [
     ("mass_dr", "fixed"),
     ("damping_dr", "fixed"),
@@ -35,7 +18,6 @@ WIN_PAIRS: List[Tuple[str, str]] = [
 
 
 def add_degradation_columns(ps: pd.DataFrame) -> pd.DataFrame:
-    """시드별 T1 값을 기준으로 Reward / Min Distance 저하율(%)을 추가합니다."""
     base = (
         ps[ps.test_id == "T1"][["experiment", "seed", "mean_reward", "mean_min_distance"]]
         .rename(columns={"mean_reward": "reward_t1", "mean_min_distance": "min_distance_t1"})
@@ -44,9 +26,7 @@ def add_degradation_columns(ps: pd.DataFrame) -> pd.DataFrame:
     if out[["reward_t1", "min_distance_t1"]].isna().any().any():
         raise ValueError("일부 (experiment, seed)에 T1 결과가 없습니다.")
 
-    # Reward는 음수이므로 abs로 나눠 부호 유지: 보상이 줄면(더 음수) 양수 = 악화
     out["reward_deg_pct"] = (out.reward_t1 - out.mean_reward) / out.reward_t1.abs() * 100.0
-    # 거리는 낮을수록 좋으므로 증가하면 양수 = 악화
     out["mindist_deg_pct"] = (
         (out.mean_min_distance - out.min_distance_t1) / out.min_distance_t1 * 100.0
     )
@@ -54,7 +34,6 @@ def add_degradation_columns(ps: pd.DataFrame) -> pd.DataFrame:
 
 
 def mean_std_table(ps: pd.DataFrame, col: str, decimals: int = 2) -> pd.DataFrame:
-    """experiment(A~D) x test_id(T1~T5) 표를 'mean ± std' 문자열로 만듭니다. std는 표본표준편차(ddof=1)."""
     g = ps.groupby(["experiment", "test_id"])[col].agg(["mean", "std"]).reset_index()
     g["cell"] = [f"{m:.{decimals}f} ± {s:.{decimals}f}" for m, s in zip(g["mean"], g["std"])]
     t = g.pivot(index="experiment", columns="test_id", values="cell").reindex(
@@ -66,7 +45,6 @@ def mean_std_table(ps: pd.DataFrame, col: str, decimals: int = 2) -> pd.DataFram
 
 
 def seed_wins(ps: pd.DataFrame, col: str = "success_rate_pct") -> pd.DataFrame:
-    """같은 시드 번호끼리 비교해 앞 그룹이 높은/같은/낮은 시드 수를 T별로 셉니다 ('승/무/패')."""
     piv = ps.pivot_table(index=["seed", "test_id"], columns="experiment", values=col)
     rows = {}
     for a, b in WIN_PAIRS:

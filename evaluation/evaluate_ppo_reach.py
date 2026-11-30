@@ -1,13 +1,3 @@
-"""
-evaluate_ppo.py + evaluate_reach.py 통합 버전.
-4개 실험(fixed, mass_dr, damping_dr, combined_dr) 모델을 기본 환경에서 평가합니다.
-(보상 통계 + 최소/최종 거리 + 성공률)
-
-실행 예:
-    python -m evaluation.evaluate_ppo_reach --steps 300k
-    python -m evaluation.evaluate_ppo_reach --steps 500k --episodes 100
-"""
-
 import argparse
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -24,7 +14,6 @@ MAX_STEPS = 50
 
 
 def find_model_path(models_root: Path, experiment: str, seed: int, steps: str) -> Optional[Path]:
-    """models/{experiment}/{steps}/seed_{seed}/ 아래의 모델 zip을 찾습니다."""
     exp_step_dir = models_root / experiment / steps
     step_dir = exp_step_dir / f"seed_{seed}"
 
@@ -47,7 +36,6 @@ def find_model_path(models_root: Path, experiment: str, seed: int, steps: str) -
 
 
 def get_goal_distance(env: gym.Env) -> float:
-    """손끝(fingertip)과 목표(target) 사이의 거리를 계산합니다."""
     m = env.unwrapped
     tip_id = mujoco.mj_name2id(m.model, mujoco.mjtObj.mjOBJ_GEOM, "fingertip")
     tgt_id = mujoco.mj_name2id(m.model, mujoco.mjtObj.mjOBJ_GEOM, "target")
